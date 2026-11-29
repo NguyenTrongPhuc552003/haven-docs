@@ -94,24 +94,26 @@ against the module.
 curl -fsSL https://raw.githubusercontent.com/NguyenTrongPhuc552003/kdal/main/scripts/installer/install.sh | sh
 ```
 
-Or with a package manager:
+Or install the packages from the [v0.2.0 release](https://github.com/NguyenTrongPhuc552003/kdal/releases/tag/v0.2.0) (there is no
+Homebrew tap and no distribution repository yet):
 
 ```sh
-# Homebrew (macOS / Linux)
-brew install kdal-project/tap/kdal
+# Debian / Ubuntu (x86_64)
+sudo apt install ./kdal_0.2.0-1_amd64.deb ./kdal-dev_0.2.0-1_amd64.deb
 
-# Debian / Ubuntu
-sudo apt install kdal
-
-# Fedora / RHEL
-sudo dnf install kdal
+# Fedora (x86_64)
+sudo dnf install ./kdal-0.2.0-1.fc45.x86_64.rpm ./kdal-devel-0.2.0-1.fc45.x86_64.rpm
 ```
+
+The release also has archives for macOS (aarch64, x86_64) and Linux
+(aarch64, riscv64, x86_64), a source archive, the VS Code extension
+(`kdal-lang-0.2.0.vsix`) and `SHA256SUMS`.
 
 ## Target Platforms
 
 | Platform              | Architecture | Status           |
 | --------------------- | ------------ | ---------------- |
-| Linux (QEMU aarch64)  | ARM64        | Primary target   |
+| Linux (QEMU aarch64)  | ARM64        | Primary target: module and KUnit in CI (Linux 6.18) |
 | Linux (native x86_64) | x86_64       | Development host |
-| Linux (RISC-V)        | riscv64      | Planned          |
+| Linux (RISC-V)        | riscv64      | Host tools only (release archive); module not tested |
 | macOS (Apple Silicon) | ARM64        | Toolchain only   |

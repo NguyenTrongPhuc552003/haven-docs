@@ -5,12 +5,13 @@ title: Editor Support
 description: IDE and editor integrations for KDAL development.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Installation checked against KDAL v0.2.0]
+How to install the editor support was checked on 2026-11-29 against KDAL v0.2.0's release assets and `kdalup`; the feature tables below are not yet reviewed against the code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build.
 :::
 
 KDAL ships first-party editor support for **VS Code** and **Vim/Neovim**.
-Both are installed automatically by `kdalup` and bundled in release tarballs.
+The Vim files are in the release archives, and `kdalup install --profile full`
+installs them; the VS Code extension is a separate release asset.
 
 ---
 
@@ -20,17 +21,11 @@ The `kdal-lang` extension provides a full IDE experience for `.kdh` and `.kdc` f
 
 ### Installation
 
-Install from the VS Code Marketplace:
-
-```
-ext install kdal-project.kdal-lang
-```
-
-Or via `kdalup`:
+The extension is not on the VS Code Marketplace yet. Download
+`kdal-lang-0.2.0.vsix` from the [v0.2.0 release](https://github.com/NguyenTrongPhuc552003/kdal/releases/tag/v0.2.0) and install it:
 
 ```bash
-kdalup install          # installs SDK + VS Code extension
-kdalup component add vscode
+code --install-extension kdal-lang-0.2.0.vsix
 ```
 
 ### Features
@@ -129,8 +124,8 @@ git clone https://github.com/NguyenTrongPhuc552003/kdal.git
 ```bash
 cd editor/vim/vim-kdal
 ./install-vim.sh          # copies to ~/.vim/
-# or via kdalup:
-kdalup component add vim
+# or with the SDK:
+kdalup install --profile full
 ```
 
 ### Features
