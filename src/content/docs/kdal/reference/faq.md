@@ -5,8 +5,8 @@ title: FAQ
 description: Frequently asked questions about KDAL.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-01. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 ## Architecture
@@ -16,9 +16,10 @@ Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewe
 QEMU provides a **deterministic, reproducible** environment that eliminates
 hardware variance during architecture validation. Every developer gets the
 exact same execution environment regardless of whether they have physical
-hardware. The QEMU aarch64 `virt` machine matches the target ISA (ARM64), so
-drivers developed on QEMU require zero code changes on real hardware - only
-a backend swap.
+hardware. The QEMU aarch64 `virt` machine matches the target ISA (ARM64).
+Moving a driver to real hardware by swapping only the backend is the design
+goal; today the example drivers call the QEMU backend themselves, so they
+would change.
 
 ### Why not support every device class immediately?
 
@@ -31,14 +32,15 @@ core remains unchanged.
 ### Why a thin core?
 
 Portability depends on **stable interfaces**, not on absorbing device details
-into a monolithic framework. The core is ~600 lines managing lifecycle,
+into a monolithic framework. The core is about 1,000 lines managing lifecycle,
 registry, and events. All hardware logic lives in drivers and backends. This
 keeps the trusted surface small and auditable.
 
 ### Why out-of-tree instead of in-tree?
 
 - Faster iteration without kernel patch review cycles
-- GPLv3 licensing (in-tree requires GPLv2-only)
+- A licence of KDAL's own choosing (in-tree code must be GPLv2-compatible;
+  KDAL's files do not yet carry one consistent licence)
 - Easy deployment via `insmod` without kernel rebuilds
 - Clear separation for thesis evaluation
 
@@ -94,7 +96,8 @@ headers:
 
 ### What kernel versions are supported?
 
-KDAL targets **Linux 6.6 LTS**. The API surface (`misc_register`, `debugfs`,
+CI builds and tests the module on **Linux 6.18**; the local scripts use
+6.6.80. The API surface (`misc_register`, `debugfs`,
 `copy_to_user`/`copy_from_user`, `mutex`, `list_head`) has been stable since
 Linux 4.x, so backporting is straightforward.
 
@@ -115,26 +118,31 @@ four pipeline stages:
 
 1. **Lexer** - tokenises source into 80+ token types
 2. **Parser** - builds an arena-allocated AST via recursive descent
-3. **Semantic analysis** - resolves symbols, validates register accesses
-4. **Code generation** - emits idiomatic kernel C + `Makefile.kbuild`
+3. **Semantic analysis** - resolves symbols (register access modes are
+   checked by `kdality lint`, as warnings, not here)
+4. **Code generation** - emits kernel C + `Makefile.kbuild`; the generated
+   module does not build yet (open finding O7)
 
 ### Why not just write C directly?
 
-KDAL reduces a typical driver from 200+ lines of boilerplate C to ~30 lines
-of intent. The compiler handles `platform_driver` registration, OF match
-table generation, `devm_*` resource management, and error unwinding. New
+The aim is a driver of a few dozen lines of intent instead of the kernel
+boilerplate around it (no measurement yet). The compiler emits the
+`platform_driver` registration, OF match table and `devm_*` resource calls;
+the generated module does not build yet (O7). New
 programmers can focus on driver logic rather than kernel API minutiae.
 
 ### Can I write a driver without knowing C?
 
-Yes - that is the goal. A `.kdc` file uses high-level constructs like
-`probe { ... }`, `on read(DEV.DATA) { ... }` and `write(DEV.CTRL, 0x01)`. The compiler generates
-all the C code needed for a loadable kernel module.
+Not yet: that is the goal. A `.kdc` file uses high-level constructs like
+`probe { ... }`, `on read(DEV.DATA) { ... }` and `write(DEV.CTRL, 0x01)`,
+and the compiler generates the module's C, but until open finding O7 is
+fixed that C does not build without changes by hand.
 
 ### How do I create a custom device header?
 
 Create a `.kdh` file anywhere the compiler can find it (or in
 `lang/stdlib/`), following the format in the
 [Language Specification](../../language/spec/). A minimal `.kdh` file declares a
-device name, a register map, and at least one capability. Then reference it
-from your `.kdc` with `import "mydevice.kdh";`.
+device name and a register map (capabilities are optional). Then import it
+from your `.kdc` with an alias, `import "mydevice.kdh" as DEV;`, and name its
+registers as `DEV.<register>`: without the alias, accesses are not checked.

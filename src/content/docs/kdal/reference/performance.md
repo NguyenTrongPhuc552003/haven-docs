@@ -5,18 +5,20 @@ title: Performance
 description: Measurement methodology and baseline results for KDAL abstraction overhead.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-01. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
-> **Status (v0.1.0-alpha):** Methodology and tooling defined. Baseline
-> measurements pending - requires QEMU guest with the KDAL module loaded.
+> **Status (v0.2.0):** methodology and the benchmark tool exist; no
+> measurement has been made yet.
 
 ## Overview
 
 KDAL adds a thin abstraction layer between userspace and hardware. The
 performance cost is one indirect function call per I/O operation through the
-driver ops table, plus a mutex acquisition in the registry for device lookup.
+driver ops table. The registry is consulted only when a file descriptor
+selects a device (or asks for its information); read and write then use
+the device cached for that descriptor (`src/core/chardev.c`).
 
 ## Benchmark Tool
 
@@ -26,8 +28,8 @@ driver ops table, plus a mutex acquisition in the registry for device lookup.
 | Parameter  | Default  | Description                 |
 | ---------- | -------- | --------------------------- |
 | Device     | `uart0`  | Target device name          |
-| Iterations | 10000    | Number of write/read cycles |
-| Block size | 64 bytes | Payload per operation       |
+| Iterations | 1000      | Number of write/read cycles |
+| Block size | 256 bytes | Payload per operation       |
 
 ```bash
 ./benchmark              # defaults
@@ -38,7 +40,9 @@ Timing uses `clock_gettime(CLOCK_MONOTONIC)` for nanosecond resolution.
 
 ## Planned Metrics
 
-| Metric                | Method                             | Target                    |
+The targets are proposals, not derived from a measurement.
+
+| Metric                | Method                             | Proposed target           |
 | --------------------- | ---------------------------------- | ------------------------- |
 | Registration overhead | Time `kdal_register_*()` in KUnit  | < 10 µs                   |
 | Control-path latency  | Time single ioctl round-trip       | < 50 µs                   |
@@ -62,13 +66,14 @@ insmod /mnt/shared/kdal.ko
 ./benchmark gpu0 100000 64
 ```
 
-### Real Hardware (Radxa Orion O6)
+### Real Hardware (Orange Pi 6 Plus, CIX P1)
 
 On real hardware, measurements include actual bus latency. Compare
-KDAL-mediated I/O against direct register access:
+KDAL-mediated I/O against direct register access, with a direct-access
+program still to be written:
 
 ```bash
-# Direct I/O baseline
+# Direct I/O baseline (program to be written)
 ./direct_uart_bench 100000 64
 
 # KDAL-mediated

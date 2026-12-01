@@ -5,8 +5,8 @@ title: Introduction
 description: What is KDAL and why does it exist?
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-01. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 import { Aside, Card, CardGrid } from "@astrojs/starlight/components";
@@ -21,9 +21,9 @@ portable device drivers and accelerator backends **once** and run them on
 Device driver development in embedded Linux is tightly coupled to specific
 SoCs, kernel versions, and vendor BSPs:
 
-- Driver code is **70%+** of the Linux kernel by lines of code
+- Drivers are most of the Linux kernel's code
 - Vendor BSPs **duplicate** driver logic for each SoC variant
-- Porting a single driver across platforms costs **weeks** of engineering time
+- Porting a driver across platforms means rewriting its hardware access
 - GPU/NPU accelerator integration is even more fragmented
 
 ## The Solution
@@ -37,32 +37,34 @@ language (DSL) with two file types:
 | Device Header | `.kdh`    | Declares registers, signals, power states, capabilities       |
 | Driver Code   | `.kdc`    | Implements event handlers (probe, read, write, signal, power) |
 
-The KDAL compiler (`kdalc`) reads both files and generates a complete Linux
-kernel module in C, ready to build with `make modules`.
+The KDAL compiler (`kdalc`) reads the `.kdc` file and the headers it
+imports and generates the module's C. The generated module does not build
+yet (open finding O7 in KDAL's `docs/open-findings-20261121.md`).
 
-<Aside type="tip">
-    You don't need to know C to write KDAL drivers. The compiler generates all
-    the kernel boilerplate automatically.
+<Aside type="note">
+    The goal is that a KDAL driver needs no C: the compiler writes the kernel
+    boilerplate. Until O7 is fixed, the generated C has to be finished by hand.
 </Aside>
 
 ## Key Features
 
 <CardGrid>
-    <Card title="Compile-Time Safety" icon="approve-check">
-        Register access modes (ro/wo/rw) are enforced at compile time. Writing to
-        a read-only register is a compiler error, not a runtime crash.
+    <Card title="Checked Register Access" icon="approve-check">
+        Register access modes (ro/wo/rw) are declared in the header, and
+        `kdality lint` warns about a write to a read-only register (W003).
+        The compiler does not reject it yet.
     </Card>
     <Card title="Backend Agnostic" icon="puzzle">
-        One driver works across QEMU, MMIO, platform devices, Device Tree, and
-        VirtIO. Swap backends without touching driver code.
+        A design goal: one driver across QEMU, MMIO, platform devices, Device
+        Tree and VirtIO. Today the example drivers use the QEMU backend.
     </Card>
     <Card title="Not Turing-Complete" icon="warning">
-        No recursion, no heap, no pointers, no unbounded loops. Every KDAL program
-        terminates. The generated code is fully auditable.
+        No recursion, no heap, no pointers. Loop bounds should be constants
+        (a bound that may not be one is warned about).
     </Card>
     <Card title="Full Toolchain" icon="rocket">
         Compiler, CLI tool, VS Code extension, Vim plugin, standard library of
-        7 device headers, and 8 CMake modules.
+        7 device headers, and CMake modules (7 installed).
     </Card>
 </CardGrid>
 
@@ -96,9 +98,9 @@ against the module.
 
 | Platform              | Architecture | Status           |
 | --------------------- | ------------ | ---------------- |
-| Linux (QEMU aarch64)  | ARM64        | Primary target   |
+| Linux (QEMU aarch64)  | ARM64        | Primary target: module and KUnit in CI (Linux 6.18) |
 | Linux (native x86_64) | x86_64       | Development host |
-| Linux (RISC-V)        | riscv64      | Planned          |
+| Linux (RISC-V)        | riscv64      | Host tools only (release archive); module not tested |
 | macOS (Apple Silicon) | ARM64        | Toolchain only   |
 
 ## Next Steps
