@@ -2,118 +2,49 @@
 sidebar:
   order: 4
 title: Thesis Context
-description: How KDAL maps to the master's thesis chapters and evaluation criteria.
+description: KDAL's role in the HAVEN thesis, and what is not yet measured.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Rewritten on 2026-12-01 against KDAL at `5eff1ff` and HAVEN's records. The
+earlier version of this page, from the former KDAL website, described a
+thesis about KDAL alone; that plan was not pursued.
 :::
 
-## Title
+## KDAL in the HAVEN thesis
 
-**KDAL: A Kernel Device Abstraction Layer for Portable Embedded Driver
-and Accelerator Development**
+The thesis is HAVEN's: a static-partitioning hypervisor on Arm whose
+enforced isolation is read back from the hardware and compared with the
+grant the owner approved. KDAL is one of HAVEN's three components, with
+HAVEN itself and ELMOS.
 
-## Abstract
+Its part in the evaluation is the driver side of the comparison. KDAL's
+kernel module runs in Linux in HAVEN's partition A (HAVEN's CI job
+"Linux in partition A", at the KDAL commit HAVEN pins in
+`ecosystem.lock.json`) and prints the device demand, D (`kdal-demand/1`:
+device regions, interrupts, SMMU and stream IDs). HAVEN's demand check
+compares D with the grant, G (D within G), beside read-back's comparison
+of the enforced state with G. The thesis claims about isolation rest on
+HAVEN's records; KDAL supplies the demand they are checked against.
 
-Device driver development in embedded Linux remains tightly coupled to specific
-SoCs, kernel versions, and vendor BSPs. This thesis presents KDAL, a thin
-kernel abstraction layer that separates driver logic from hardware transport.
-The framework is validated on QEMU aarch64 with four device classes and
-benchmarked for abstraction overhead. Results demonstrate that a well-designed
-abstraction reduces porting effort by 70–90% while adding negligible runtime
-cost.
+## What is not measured
 
-## Chapter Structure
+The earlier plan named porting effort, abstraction overhead and code reuse
+as results, with targets (under 200 lines for a new backend, under 5 %
+overhead, over 85 % reuse). None of these has been measured: there is no
+porting experiment and no benchmark result, and the example drivers are
+written against the QEMU backend. They are open questions, not findings.
 
-### Chapter 1 - Introduction & Problem Statement
+## What KDAL has today
 
-**Thesis question:** Can a thin kernel abstraction layer significantly reduce
-the effort of porting device drivers across embedded platforms without
-measurable performance degradation?
+- The kernel module (`src/`, `include/`): a registry, a character device
+  (`/dev/kdal`) with a fixed set of ioctl commands, events, debugfs, a
+  QEMU backend and four example drivers (UART, I2C, SPI, GPU).
+- KUnit tests in CI, and an integration test of the character device.
+- The `.kdh`/`.kdc` language and the `kdalc` compiler, frozen since
+  2026-11-01: they compile to C, but the generated module does not build
+  yet (open finding O7 in KDAL's `docs/open-findings-20261121.md`).
 
-**Problem framing:**
-- Driver code is 70%+ of the Linux kernel by LOC
-- Vendor BSPs duplicate driver logic for each SoC variant
-- Porting a single driver across platforms costs weeks of engineering time
-- GPU/NPU accelerator integration is even more fragmented
-
-### Chapter 2 - Background & Related Work
-
-| Approach     | Coverage                       | Limitation            |
-| ------------ | ------------------------------ | --------------------- |
-| Linux virtio | Virtualised I/O                | Not for real hardware |
-| Zephyr HAL   | Microcontrollers               | Different kernel      |
-| Android HAL  | Mobile devices                 | Userspace-only, Java  |
-| Vendor BSPs  | Specific SoC                   | No portability        |
-| **KDAL**     | **Peripherals + accelerators** | **Thesis scope**      |
-
-### Chapter 3 - Architecture & Design
-
-Key contribution: the six-layer architecture with clean contracts at each
-boundary.
-
-| Decision              | Rationale                        | Alternative             |
-| --------------------- | -------------------------------- | ----------------------- |
-| Single misc device    | Simplicity, dynamic selection    | Per-device char devices |
-| ioctl control plane   | Standard Linux pattern           | sysfs attributes        |
-| Ring buffer for QEMU  | Zero hardware dependency         | Shared memory region    |
-| Mutex over spinlock   | Sleep-capable, correctness first | RCU for read path       |
-| Circular event buffer | Bounded memory, O(1)             | Linked list with limits |
-
-### Chapter 4 - Implementation
-
-| Component        | LOC (approx.) | Key file                                   |
-| ---------------- | ------------- | ------------------------------------------ |
-| Core runtime     | ~600          | `src/core/kdal.c`, `registry.c`, `event.c` |
-| Character device | ~250          | `src/core/chardev.c`                       |
-| Debug interface  | ~120          | `src/core/debugfs.c`                       |
-| QEMU backend     | ~200          | `src/backends/qemu/qemubackend.c`          |
-| UART driver      | ~200          | `src/drivers/example/uartdriver.c`         |
-| I2C driver       | ~200          | `src/drivers/example/i2cdriver.c`          |
-| SPI driver       | ~200          | `src/drivers/example/spidriver.c`          |
-| GPU driver       | ~300          | `src/drivers/example/gpudriver.c`          |
-| Userspace tool   | ~300          | `tools/kdality/kdalctl.c`                  |
-
-### Chapter 5 - Testing & Validation
-
-| Test type         | Count    | Purpose                          |
-| ----------------- | -------- | -------------------------------- |
-| KUnit (in-kernel) | 40 cases | Internal API correctness         |
-| Userspace smoke   | 1 suite  | End-to-end ioctl validation      |
-| Integration       | 1 suite  | Multi-device, power, error paths |
-| Benchmark         | 1 tool   | Throughput measurement           |
-
-### Chapter 6 - Results & Evaluation
-
-Metrics to report:
-
-1. **Porting effort** - LOC changed to add a new backend (target: < 200 LOC)
-2. **Runtime overhead** - Latency delta vs. direct access (target: < 5%)
-3. **Throughput** - Write/read per device class
-4. **Code reuse** - Driver code shared across backends (target: > 85%)
-5. **Test coverage** - Line and branch coverage from `gcov`
-
-### Chapter 7 - Discussion & Future Work
-
-- Abstraction leakage risks
-- Scalability to NPU and multi-queue accelerators
-- Real-time constraints and PREEMPT_RT compatibility
-- Comparison with virtio transport layer
-- Port to Radxa Orion O6 (CIX P1 SoC)
-
-### Chapter 8 - Conclusion
-
-Restate thesis question → summarise findings → highlight contributions.
-
-## Repository-to-Thesis Mapping
-
-| Thesis section    | Repository artifact                                  |
-| ----------------- | ---------------------------------------------------- |
-| Problem statement | `.github/project/DESCRIPTION.md`                     |
-| Architecture      | `docs/architecture.md`, `include/kdal/`              |
-| Implementation    | `src/`, `Makefile`                                   |
-| Testing           | `tests/`, `scripts/ci/test.sh`                       |
-| Results           | `tests/userspace/benchmark.c`, `docs/performance.md` |
-| Reproducibility   | `scripts/env/`, `docs/installation.md`               |
-| Porting           | `docs/portingguide.md`, `src/backends/`              |
+KDAL's [README](../../records/readme/) and
+[changelog](../../records/changelog/) are copied from the repository at
+every build and are current.
