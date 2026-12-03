@@ -168,7 +168,7 @@ Rules:
 
 ## License
 
-KDAL's `CONTRIBUTING.md` says contributions are licensed under the GPL
-version 3. The source files' own licence lines do not all agree with that
-yet (see [Upstreaming](../../reference/upstreaming/)); that is an open
-decision for the owner.
+Contributions are licensed under GPL-2.0-only (KDAL's `CONTRIBUTING.md`,
+since 2026-12-03; see [Upstreaming](../../reference/upstreaming/)). New C
+files start with `// SPDX-License-Identifier: GPL-2.0-only` (`.c`) or
+`/* SPDX-License-Identifier: GPL-2.0-only */` (`.h`).
