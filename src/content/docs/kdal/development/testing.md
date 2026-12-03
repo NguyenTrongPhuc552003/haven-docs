@@ -5,8 +5,8 @@ title: Testing
 description: KUnit, integration, userspace, and benchmark testing for KDAL.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-01. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 KDAL has four layers of testing, each targeting a different part of the stack.
@@ -15,9 +15,9 @@ KDAL has four layers of testing, each targeting a different part of the stack.
 
 | Layer           | Location                             | Runner                   | Purpose                          |
 | --------------- | ------------------------------------ | ------------------------ | -------------------------------- |
-| KUnit           | `tests/kunit/`                       | In-kernel (`kunit_tool`) | Internal API correctness         |
+| KUnit           | `tests/kunit/`                       | In-kernel, in QEMU (`scripts/ci/kunit-qemu.sh`) | Internal API correctness |
 | Userspace smoke | `tests/userspace/testapp.c`          | User process             | End-to-end ioctl validation      |
-| Integration     | `tests/userspace/integration_test.c` | User process             | Multi-device, power, error paths |
+| Integration     | `tests/integration/kdaltest.c`       | User process             | Multi-device, power, error paths |
 | Benchmark       | `tests/userspace/benchmark.c`        | User process             | Throughput measurement           |
 
 ## KUnit Tests
@@ -27,14 +27,17 @@ internal APIs without userspace involvement.
 
 ### Running KUnit
 
-```bash
-# Build and run via kunit_tool
-./tools/testing/kunit/kunit.py run --kconfig_add CONFIG_KDAL=m
+KDAL is built out of tree, so `kunit.py` from the kernel tree does not
+apply. The suites are compiled into the module with `KDAL_KUNIT=y`, and
+the module is booted in QEMU (arm64 `virt`), as CI's `kunit` job does:
 
-# Or manually:
-insmod kdal.ko
-dmesg | grep "kunit"
+```bash
+make KDIR=<arm64 kernel tree> KDAL_KUNIT=y     # kdal.ko with its suites
+scripts/ci/kunit-qemu.sh <KDIR> <Image>         # boot it, check the KTAP results
 ```
+
+The kernel tree must be prepared (`modules_prepare`) and its `Image` built
+with `CONFIG_KUNIT=y`.
 
 ### Test Suites
 
@@ -108,31 +111,37 @@ Integration tests cover multi-device scenarios, error paths, and power
 management sequences:
 
 ```bash
-./tests/userspace/integration_test
+cc -std=c99 -Wall -Wextra -D_DEFAULT_SOURCE -o /tmp/kdaltest tests/integration/kdaltest.c
+sudo insmod kdal.ko
+/tmp/kdaltest
 ```
 
 ### Scenarios tested
 
-- Multiple devices selected from different file descriptors
-- Power cycling: on → suspend → on → off
-- Error injection: invalid device names, out-of-range power states
-- Event polling after device add/remove
-- Concurrent read/write from multiple processes
+- Loopback through several devices in turn (`test_multi_device_loopback`)
+- Power transitions (`test_power_management`)
+- Error paths: invalid device names and requests (`test_error_paths`)
+- Independent selections on separate file descriptors
+  (`test_independent_fds`)
+
+Event polling is not tested: `KDAL_IOCTL_POLL_EVENT` is defined but the
+character device does not dispatch it yet. In CI these programs are only
+built and run offline (`scripts/ci/test.sh`), not against a module.
 
 ## Benchmark
 
 The benchmark tool measures write/read throughput through `/dev/kdal`:
 
 ```bash
-./tests/userspace/benchmark              # defaults: uart0, 10K iters, 64B
-./tests/userspace/benchmark spi0 50000 256
+./benchmark              # defaults: uart0, 1000 iterations, 256 bytes
+./benchmark spi0 50000 256
 ```
 
 | Parameter  | Default  | Description                 |
 | ---------- | -------- | --------------------------- |
 | Device     | `uart0`  | Target device name          |
-| Iterations | 10000    | Number of write/read cycles |
-| Block size | 64 bytes | Payload per operation       |
+| Iterations | 1000      | Number of write/read cycles |
+| Block size | 256 bytes | Payload per operation       |
 
 Uses `clock_gettime(CLOCK_MONOTONIC)` for nanosecond resolution.
 
@@ -142,11 +151,19 @@ The compiler can be tested by compiling sample `.kdc` files and verifying
 the generated output:
 
 ```bash
-# Compile an example
+# Compile an example (kdalc does not create the output directory)
+mkdir -p /tmp/out
 ./build/release/compiler/kdalc examples/kdc_hello/uart_hello.kdc -o /tmp/out
 
 # Verify output exists
-ls /tmp/out/UartHello.c /tmp/out/Makefile.kbuild
+ls /tmp/out/UartHelloDriver.c /tmp/out/Makefile.kbuild
+```
+
+The generated module does not build yet (open finding O7 in KDAL's
+`docs/open-findings-20261121.md`); CI's `codegen-check` workflow records
+that.
+
+```bash
 ```
 
 ## Auto-Generated Tests
@@ -154,11 +171,13 @@ ls /tmp/out/UartHello.c /tmp/out/Makefile.kbuild
 `kdality test-gen` creates KUnit test stubs from any `.kdc` driver:
 
 ```bash
-kdality test-gen examples/led_driver.kdc -o tests/generated/
+kdality test-gen examples/kdc_hello/uart_hello.kdc -o tests/generated/
 ```
 
 This generates one `KUNIT_CASE` per event handler found in the driver,
-with setup/teardown fixtures and suite registration.
+with setup/teardown fixtures and suite registration. Known issue: the case
+names are built from the handler text, so a handler such as
+`on read(DEV.DATA)` gives a name that is not a valid C identifier.
 
 ## Development Test Script
 
@@ -182,13 +201,14 @@ and saves reports under the selected variant tree, for example
 
 ## CI Pipeline
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push:
+GitHub Actions, on every push and pull request (`.github/workflows/ci.yml`):
 
-| Workflow | Jobs                                                   |
-| -------- | ------------------------------------------------------ |
-| `build`  | CMake compile matrix (kdalc, kdality, website, vscode) |
-| `ci`     | cppcheck, shellcheck, project structure, doc links     |
-| `test`   | KUnit + userspace tests                                |
-| `e2e`    | User journey, developer journey, compiler, packaging   |
-| `codeql` | Security analysis (CodeQL)                             |
-| `docs`   | Documentation site deployment (Vercel)                 |
+| Job               | What it does                                               |
+| ----------------- | ---------------------------------------------------------- |
+| `quality-gate`    | the quality gate (static analysis, formatting, structure)  |
+| `build-and-smoke` | builds the tools on Ubuntu and macOS, runs `scripts/ci/test.sh` |
+| `e2e`             | `scripts/e2e/run_all.sh`                                    |
+| `kunit`           | builds `kdal.ko` with its suites and boots it in QEMU      |
+
+Other workflows: `codegen-check` (do the generated modules build? not yet,
+O7), `kunit-stress`, `weekly-deep`, and `release` (started by hand).

@@ -5,8 +5,8 @@ title: API Reference
 description: Complete C API surface for drivers, backends, and userspace.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-01. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 ## Header Map
@@ -19,7 +19,7 @@ Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewe
 | `include/kdal/api/accel.h`    | Accelerator contract            |
 | `include/kdal/backend.h`      | Backend operations table        |
 | `include/kdal/ioctl.h`        | Userspace ABI definitions       |
-| `include/kdal/core/kdal.h`    | Lifecycle, registration, lookup |
+| `include/kdal/core/kdal.h`    | Lifecycle, registration, lookup, the resource demand (`kdal_demand_format`) |
 | `include/kdal/core/version.h` | Version constants               |
 
 ## Lifecycle Functions
@@ -63,6 +63,20 @@ void kdal_get_registry_snapshot(struct kdal_registry_snapshot *snapshot);
 int  kdal_for_each_device(kdal_device_iter_fn fn, void *data);
 ```
 
+## Resource Demand
+
+A device that points to a `struct kdal_demand` (`types.h`) is part of the
+resource demand KDAL reports: one device region (base, size, read/write
+attributes), its interrupts (GIC INTIDs), and its SMMU and stream IDs, in
+the vocabulary of Arm's FF-A partition manifest.
+
+```c
+size_t kdal_demand_format(char *buf, size_t len);   /* JSON into buf */
+```
+
+The same report is in debugfs (`/sys/kernel/debug/kdal/demand`); HAVEN's
+demand check compares it with the partition's grant.
+
 ## Event Functions
 
 ```c
@@ -99,7 +113,10 @@ struct kdal_driver_ops {
 };
 ```
 
-All ops are optional. Unimplemented ops return `-ENOSYS`.
+`probe` is required: binding a driver without it fails with `-EINVAL`
+(`src/core/kdal.c`). The others are optional: through `/dev/kdal`, a
+missing `read` or `write` gives `-EOPNOTSUPP`, and an ioctl command the
+character device does not handle gives `-ENOTTY`.
 
 ## Accelerator Contract
 
@@ -147,20 +164,20 @@ All commands use magic number `'K'` (0x4B).
 | `KDAL_IOCTL_GET_INFO`     | `_IOWR`   | `kdal_ioctl_info`    | Device info (by name or selected)    |
 | `KDAL_IOCTL_SET_POWER`    | `_IOW`    | `__u32`              | Power state (0=off, 1=on, 2=suspend) |
 | `KDAL_IOCTL_LIST_DEVICES` | `_IOR`    | `kdal_ioctl_list`    | All registered device names          |
-| `KDAL_IOCTL_POLL_EVENT`   | `_IOR`    | `kdal_ioctl_event`   | Pop oldest event                     |
+| `KDAL_IOCTL_POLL_EVENT`   | `_IOR`    | `kdal_ioctl_event`   | Defined, not yet dispatched: returns `-ENOTTY` |
 | `KDAL_IOCTL_SELECT_DEV`   | `_IOW`    | `kdal_ioctl_devname` | Select device for read/write         |
 
 ## Enumerations
 
 ```c
 enum kdal_device_class {
-    KDAL_CLASS_UNSPEC,
-    KDAL_CLASS_UART,
-    KDAL_CLASS_I2C,
-    KDAL_CLASS_SPI,
-    KDAL_CLASS_GPIO,
-    KDAL_CLASS_GPU,
-    KDAL_CLASS_NPU,
+    KDAL_DEV_CLASS_UNSPEC = 0,
+    KDAL_DEV_CLASS_UART,
+    KDAL_DEV_CLASS_I2C,
+    KDAL_DEV_CLASS_SPI,
+    KDAL_DEV_CLASS_GPIO,
+    KDAL_DEV_CLASS_GPU,
+    KDAL_DEV_CLASS_NPU,
 };
 
 enum kdal_power_state {
@@ -191,30 +208,37 @@ enum kdal_event_type {
 
 ## Compiler API
 
-The compiler is also available as a C library (`libkdalc.a`):
+The compiler is also built as a C library (`libkdalc.a`, installed with
+the `kdalc` binary); its header is `compiler/include/codegen.h` in the
+repository, installed as `include/kdalc/codegen.h`. The language and
+compiler are frozen since 2026-11-01.
 
 ```c
-#include <codegen.h>
+#include <kdalc/codegen.h>
 
-/* Full pipeline: .kdc file → generated .c + Makefile.kbuild */
-int kdal_compile_file(const char *src_path, const char *out_dir);
+/* Full pipeline: .kdc file -> generated .c + Makefile.kbuild */
+int kdal_compile_file(const char *src_path, const kdal_codegen_opts_t *opts);
 
 /* Individual stages */
-kdal_token_t    *kdal_lex(const char *source, size_t len, int *out_count);
-kdal_ast_node_t *kdal_parse(kdal_token_t *tokens, int count,
-                            kdal_arena_t *arena);
-int              kdal_sema(kdal_ast_node_t *root, kdal_symtab_t *symtab);
-int              kdal_generate(kdal_ast_node_t *root, const char *src_path,
-                               kdal_codegen_opts_t *opts);
+int kdal_lex(kdal_arena_t *arena, const char *src, size_t src_len,
+             kdal_token_t **out_tokens, const char *filename);
+kdal_file_node_t *kdal_parse(kdal_arena_t *arena, const kdal_token_t *tokens,
+                             int ntokens, const char *filename);
+int kdal_sema(kdal_file_node_t *file, const char *filename);
+int kdal_generate(const kdal_file_node_t *file_node, const char *src_path,
+                  const kdal_codegen_opts_t *opts);
 ```
 
 ### Code Generation Options
 
 ```c
 typedef struct {
-    const char *output_dir;    /* Directory for generated files */
-    const char *module_name;   /* Kernel module name override */
-    int         emit_kbuild;   /* 1 = generate Makefile.kbuild */
-    int         emit_of_table; /* 1 = generate OF match table */
+    const char *output_dir;    /* directory to write .c and Makefile.kbuild */
+    const char *kernel_dir;    /* KERNEL_DIR for the generated Makefile.kbuild */
+    const char *cross_compile; /* CROSS_COMPILE prefix, may be NULL */
+    int verbose;
 } kdal_codegen_opts_t;
 ```
+
+The generated module does not build yet (open finding O7 in KDAL's
+`docs/open-findings-20261121.md`).
