@@ -11,14 +11,15 @@ Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff
 
 ## Current Status
 
-KDAL is developed **out-of-tree**. Its licensing is not yet consistent: the
-repository's `LICENSE` is the GNU GPL version 3; most source files carry no
-SPDX line; those that do say `GPL-2.0-only` (the compiler, `src/core/demand.c`,
-`tools/kdality/compile.c`) or `GPL-3.0-or-later` (`tools/kdality/paths.h`);
-and the module declares `MODULE_LICENSE("GPL")`, which the kernel reads as
-GPL version 2. Settling this is the owner's decision, and a first step for
-any upstream path. Upstreaming also needs community review. This page
-outlines the engineering practices meant to keep that path open.
+KDAL is developed **out-of-tree** under **GPL-2.0-only**, the kernel's own
+licence, since 2026-12-03 (KDAL #61): `LICENSE` is the GPL version 2,
+every C source starts with its SPDX line, the module declares
+`MODULE_LICENSE("GPL")`, and the userspace ABI header
+`include/kdal/ioctl.h` is `GPL-2.0-only WITH Linux-syscall-note`, as the
+kernel's UAPI headers are. Before that the repository said GPLv3 while the
+module and the compiler said version 2. Upstreaming still needs community
+review. This page outlines the engineering practices meant to keep that
+path open.
 
 ## Design Principles
 
@@ -71,7 +72,7 @@ if (ver.major != EXPECTED_MAJOR) { /* incompatible */ }
 
 ## Upstreaming Checklist
 
-- [ ] Settle the licence (above) as GPL-2.0-only, with SPDX lines on every file
+- [x] Settle the licence as GPL-2.0-only, with SPDX lines on every C file (KDAL #61)
 - [ ] Pass `checkpatch.pl --strict` on all files
 - [ ] Pass `sparse` with zero warnings
 - [ ] Achieve `cppcheck` clean run
