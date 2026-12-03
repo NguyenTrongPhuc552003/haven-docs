@@ -5,8 +5,8 @@ title: Language Overview
 description: How the KDAL DSL separates device description from driver behavior.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 import { Aside } from "@astrojs/starlight/components";
@@ -21,8 +21,9 @@ page introduces the concepts; the following pages dive into each format.
 | Device Header | `.kdh`    | Declares *what* the device is - registers, signals, capabilities, power states             |
 | Driver Code   | `.kdc`    | Implements *how* the driver behaves - event handlers for probe, read, write, signal, power |
 
-The compiler (`kdalc`) reads both files and generates a complete Linux kernel module in C,
-ready to build with `make modules`.
+The compiler (`kdalc`, or `kdality compile`) reads both files and generates the C source of a
+Linux kernel module and a kbuild fragment. That module does not build yet (open finding O7,
+below). The language and compiler are frozen since 2026-11-01.
 
 ## Design Philosophy
 
@@ -40,14 +41,19 @@ these registers; when this event occurs, do this sequence."
 KDAL rejects:
 - **Recursion** - call depth bounded at 1 (handler calls built-ins only)
 - **Heap allocation** - driver state lives in a C struct allocated once by `probe`
-- **Unbounded loops** - only `for i in 0..N` (N must be compile-time constant)
-- **Pointer arithmetic** - register access uses typed paths; compiler generates `ioread32`/`iowrite32`
+- **Unbounded loops** - only `for i in 0..N`, meant for a compile-time constant `N`; the
+  frozen compiler warns, without stopping, when it cannot tell
+- **Pointer arithmetic** - register access uses typed paths; the generated C calls the runtime's
+  register accessors (`kdal_reg_read`, `kdal_reg_write`), which do not exist yet (O7)
 - **Inline assembly** - no escape hatch to machine code
 
-This keeps the generated code auditable and eliminates entire classes of kernel bugs.
+The aim is generated code that can be audited, and whole classes of kernel bugs that cannot
+be written.
 
 <Aside type="tip">
-    Every KDAL program terminates. There are no infinite loops and no recursion.
+    By design every KDAL handler terminates: there is no `while`, no recursion, and loops
+    have ranges. `wait` takes a timeout. The one gap in the frozen compiler is that a loop bound
+    it cannot show to be constant is a warning, not an error.
 </Aside>
 
 ## Compilation Flow
@@ -73,15 +79,14 @@ not build yet (finding O7 in KDAL's `docs/open-findings-20261121.md`).
 
 ## Comparison with Alternatives
 
-| Feature             | C + Kbuild   | Arduino           | Zephyr RTOS     | **KDAL**                 |
-| ------------------- | ------------ | ----------------- | --------------- | ------------------------ |
-| Target              | Linux `.ko`  | Bare-metal        | RTOS `.ko`      | Linux `.ko`              |
-| Register safety     | Manual       | Manual            | Manual          | **Compile-time**         |
-| Backend abstraction | Manual       | None              | DTS + Kconfig   | **`backend` annotation** |
-| Signal/IRQ model    | Manual       | `attachInterrupt` | `gpio_callback` | **`on signal` handler**  |
-| Power management    | PM framework | None              | `pm_device`     | **`on power` handler**   |
-| Learning curve      | High         | Low               | Medium          | **Low–Medium**           |
-| Turing-complete     | Yes          | Yes               | Yes             | **No (by design)**       |
+| Feature             | C + Kbuild   | Arduino           | Zephyr RTOS          | **KDAL**                          |
+| ------------------- | ------------ | ----------------- | -------------------- | --------------------------------- |
+| Target              | Linux `.ko`  | Bare-metal        | RTOS firmware image  | Linux `.ko` (not yet built: O7)   |
+| Register access     | Manual       | Manual            | Manual               | **`ro`/`wo` checked by `kdality lint`** |
+| Backend abstraction | Manual       | None              | DTS + Kconfig        | **`backend` declaration**         |
+| Signal/IRQ model    | Manual       | `attachInterrupt` | `gpio_callback`      | **`on signal` handler**           |
+| Power management    | PM framework | None              | `pm_device`          | **`on power` handler**            |
+| Turing-complete     | Yes          | Yes               | Yes                  | **No (by design)**                |
 
 ## Next Steps
 
