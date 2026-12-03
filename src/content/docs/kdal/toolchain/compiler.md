@@ -5,12 +5,14 @@ title: kdalc Compiler
 description: The KDAL-to-C compiler - pipeline, options, and public API.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 `kdalc` is the core compiler that translates `.kdc` driver implementations
-(together with their `.kdh` device headers) into loadable Linux kernel modules.
+(together with their `.kdh` device headers) into kernel-module C source and
+a kbuild fragment. The generated module does not build yet (open finding O7,
+below). The language and compiler are frozen since 2026-11-01.
 
 ## Usage
 
@@ -29,17 +31,18 @@ kdalc [options] <file.kdc>
 ### Example
 
 ```bash
-# Compile a driver for the host kernel
+# Generate the C source and kbuild fragment
 kdalc -o build/ my_sensor_driver.kdc
 
-# Cross-compile for aarch64
+# The same, with the kernel directory and an aarch64 prefix
+# written into Makefile.kbuild
 kdalc -o build/ -K /lib/modules/$(uname -r)/build \
       -x aarch64-linux-gnu- my_sensor_driver.kdc
 ```
 
 The compiler produces two files in the output directory:
 
-- **`<driver>.c`** - A self-contained kernel module source file
+- **`<driver>.c`** - the kernel module source; it includes `<linux/kdal.h>`, which does not exist yet (O7)
 - **`Makefile.kbuild`** - A kbuild Makefile fragment for `make -C $KDIR M=$PWD`
 
 ## Compiler Pipeline
@@ -71,7 +74,7 @@ not build yet (finding O7 in KDAL's `docs/open-findings-20261121.md`).
 Hand-written tokeniser, single-pass, O(n) in source length.
 
 - Produces a flat array of `kdal_token_t` structs
-- 60+ keyword entries covering both `.kdh` and `.kdc` vocabularies
+- 62 keyword entries covering both `.kdh` and `.kdc` vocabularies
 - Supports line comments (`//`) and block comments (`/* */`)
 - No external tool dependency (no flex/lex)
 
@@ -79,7 +82,7 @@ Hand-written tokeniser, single-pass, O(n) in source length.
 
 Recursive-descent parser, LL(1) with up to 2-token lookahead.
 
-- All nodes allocated from `kdal_arena_t` (block-based arena - no heap after parse, pointers remain stable)
+- All nodes allocated from `kdal_arena_t` (a block-based arena: no heap allocation after the parse, pointers remain stable)
 - No external parser generator dependency (no bison/yacc)
 - AST node hierarchy:  
   `KDAL_NODE_FILE` → device classes → registers / signals / capabilities / power / config  
@@ -90,53 +93,49 @@ Recursive-descent parser, LL(1) with up to 2-token lookahead.
 
 Two-scope symbol table: globals (device namespace) + locals (handler block).
 
-| Check              | Description                                                               |
-| ------------------ | ------------------------------------------------------------------------- |
-| Register access    | `ro` registers reject writes; `wo` registers reject reads                 |
-| Backend validation | MMIO backend requires `@` offset annotation on every register             |
-| Bounded loops      | `for` upper bound must be a compile-time integer constant                 |
-| IRQ safety         | Warning for `wait()` inside `on_write` handler (may block in IRQ context) |
+| Check              | Kind    | Description                                                     |
+| ------------------ | ------- | --------------------------------------------------------------- |
+| Register access    | error   | writing a `ro` register, reading a `wo` register                |
+| Duplicates         | error   | the same register, signal or config field name twice            |
+| Duplicates         | warning | the same capability twice                                       |
+| Register overlap   | warning | two registers whose offset ranges overlap                       |
+| Bitfields          | error   | a bitfield with an invalid range                                |
+| Bounded loops      | warning | a `for` bound that may not be a compile-time constant           |
+| IRQ safety         | warning | `wait()` inside an `on_write` handler (may block in IRQ context) |
+
+There is no check that an MMIO backend's registers all have an `@` offset.
 
 Symbol kinds: `SYM_REGISTER`, `SYM_SIGNAL`, `SYM_CAPABILITY`, `SYM_CONFIG`, `SYM_LOCAL_VAR`.
 
 ### Stage 4 - Code Generation
 
-Emits a standalone Linux kernel module using the `platform_device` driver model.
+Emits a Linux kernel module source in the `platform_driver` model
+(`module_platform_driver`).
 
 | Input construct      | Generated output                                                              |
 | -------------------- | ----------------------------------------------------------------------------- |
-| Driver context       | `struct <Name>_ctx` with `void __iomem *base` + `kdal_driver_t kdal`          |
-| `probe` block        | `static int <Name>_probe(struct platform_device *pdev)`                       |
-| `remove` block       | `static void <Name>_remove(struct platform_device *pdev)`                     |
-| `on read`/`on write` | `kdal_driver_ops` callbacks                                                   |
-| `on signal`          | `static irqreturn_t <Name>_irq_<sig>()` via `devm_request_irq`                |
-| `on power`           | `static int <Name>_pm_<transition>()`                                         |
+| Driver context       | `struct <Name>_ctx` with `struct kdal_driver kdal` and `void __iomem *base`   |
+| `probe` block        | `static int <Name>_probe(struct platform_device *pdev)`: maps the first memory resource, registers with `kdal_driver_register` |
+| `remove` block       | `static int <Name>_remove(struct platform_device *pdev)`                      |
+| `on read`/`on write` | `<Name>_read`/`<Name>_write` in a `struct kdal_driver_ops`                    |
+| `on signal`          | `static irqreturn_t <Name>_irq(int irq, void *dev_id)`; nothing requests the IRQ |
+| `on power`           | `static int <Name>_pm_notify(struct kdal_driver *kdal, int state)`            |
+| `on timeout`         | `static void <Name>_timeout(struct kdal_driver *kdal)`                        |
 | Diagnostics          | `kdal_error()`, `kdal_warn()`, `kdal_note()` with `filename:line:col:` prefix |
 
 ## Public API
 
-The compiler is also available as a C library (`libkdalc.a`):
-
-```c
-#include <codegen.h>
-
-/* Full pipeline: lex → parse → sema → codegen */
-int kdal_compile_file(const char *path, const char *outdir,
-                      const char *kdir, const char *cross_compile);
-
-/* Individual stages */
-kdal_token_t *kdal_lex(const char *source, size_t len, int *count);
-kdal_node_t  *kdal_parse(kdal_token_t *tokens, int count, kdal_arena_t *arena);
-int           kdal_sema(kdal_node_t *root);
-int           kdal_generate(kdal_node_t *root, const char *outdir,
-                            const char *kdir, const char *cross_compile);
-```
+The compiler is also built as a C library (`libkdalc.a`); its header is
+`compiler/include/codegen.h`, installed as `include/kdalc/codegen.h`. The
+signatures and options are on the [API Reference](../../kernel/api/#compiler-api)
+page.
 
 ## Source Files
 
 | File                         | Purpose                                              |
 | ---------------------------- | ---------------------------------------------------- |
 | `compiler/main.c`            | Standalone `kdalc` entry point                       |
+| `compiler/source.c`          | Reading the source file                              |
 | `compiler/lexer.c`           | Hand-written tokeniser                               |
 | `compiler/parser.c`          | Recursive-descent parser                             |
 | `compiler/sema.c`            | Semantic analysis                                    |
