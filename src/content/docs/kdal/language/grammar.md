@@ -5,13 +5,34 @@ title: Grammar Reference
 description: Formal EBNF grammars for .kdh and .kdc files.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 The KDAL language is defined by two formal grammars in
 [ISO 14977 EBNF](https://en.wikipedia.org/wiki/Extended_Backus%E2%80%93Naur_form).
-These are the authoritative source for parser implementation.
+They are the repository's `lang/grammar/kdh.ebnf` and `kdc.ebnf` (linked at
+the end), shown here without their comments. The language is frozen since
+2026-11-01.
+
+## Where the parser differs
+
+The hand-written parser (`compiler/parser.c`) is what `kdalc` and
+`kdality` run, and at `5eff1ff` it accepts more than the grammar says.
+Found while checking the examples on these pages, all accepted by
+`kdality lint`:
+
+- in a device class: `compatible "vendor,name";` and `class gpio;`;
+- short forms: `register_map { CTRL 0x00 rw; }`, a bare signal name
+  (`toggle;`), a capability with a bare value (`dimmable false;`), and
+  `power_states { off; on; }`;
+- in `power`, `default : on;` names the default state;
+- in a driver, signals and timers are named through the import alias
+  (`on signal(DEV.rx_ready)`, `wait(DEV.rx_ready, 100)`,
+  `emit(DEV.alert, v)`), where the grammar has a plain `ident`;
+- a `backend` block's options are written `base_addr: 0x09000000;`.
+
+Where this page and the parser disagree, the parser decides what compiles.
 
 ## Device Header Grammar (.kdh)
 

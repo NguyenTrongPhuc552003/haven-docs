@@ -5,23 +5,29 @@ title: Upstreaming Strategy
 description: Engineering practices that keep the Linux kernel upstreaming path viable.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 ## Current Status
 
-KDAL is developed **out-of-tree** under GPL-3.0-or-later. Upstreaming to the
-Linux kernel (GPLv2-only) would require a license change and community review.
-This document outlines the engineering practices that keep that path viable.
+KDAL is developed **out-of-tree**. Its licensing is not yet consistent: the
+repository's `LICENSE` is the GNU GPL version 3; most source files carry no
+SPDX line; those that do say `GPL-2.0-only` (the compiler, `src/core/demand.c`,
+`tools/kdality/compile.c`) or `GPL-3.0-or-later` (`tools/kdality/paths.h`);
+and the module declares `MODULE_LICENSE("GPL")`, which the kernel reads as
+GPL version 2. Settling this is the owner's decision, and a first step for
+any upstream path. Upstreaming also needs community review. This page
+outlines the engineering practices meant to keep that path open.
 
 ## Design Principles
 
 ### Minimal public API
 
-The user-kernel ABI consists of **6 ioctl commands**. No new system calls, no
-new filesystem types, no new socket families. This minimises the surface that
-kernel maintainers must evaluate.
+The user-kernel ABI consists of **6 ioctl commands** (5 dispatched;
+`KDAL_IOCTL_POLL_EVENT` is defined but returns `-ENOTTY`), plus `read` and
+`write` on `/dev/kdal` and read-only debugfs files. No new system calls, no
+new filesystem types, no new socket families.
 
 ### Linux kernel coding style
 
@@ -29,7 +35,7 @@ All code follows `checkpatch.pl` guidelines:
 
 - Tabs for indentation, 80-column soft limit
 - `/* C89 comments */` in kernel code
-- `kdal_*` prefix for all exported symbols
+- `kdal_*` prefix for global symbols (the module exports none: no `EXPORT_SYMBOL`)
 - Proper `goto` error unwinding
 
 ### Standard kernel APIs only
@@ -42,7 +48,7 @@ All code follows `checkpatch.pl` guidelines:
 | Linked lists     | `struct list_head` / `list_for_each_entry_safe()`  |
 | Memory           | `kmalloc()` / `kfree()` / `kzalloc()`              |
 | User copy        | `copy_to_user()` / `copy_from_user()`              |
-| Events           | `wait_queue_head_t` / `wake_up_interruptible()`    |
+| Events           | `DECLARE_WAIT_QUEUE_HEAD` / `wake_up_interruptible()` (woken on each event; nothing waits on it yet) |
 
 No custom allocators, no out-of-tree dependencies.
 
@@ -65,7 +71,7 @@ if (ver.major != EXPECTED_MAJOR) { /* incompatible */ }
 
 ## Upstreaming Checklist
 
-- [ ] Switch license to GPLv2-only (`MODULE_LICENSE("GPL")` is already set)
+- [ ] Settle the licence (above) as GPL-2.0-only, with SPDX lines on every file
 - [ ] Pass `checkpatch.pl --strict` on all files
 - [ ] Pass `sparse` with zero warnings
 - [ ] Achieve `cppcheck` clean run

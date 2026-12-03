@@ -5,8 +5,8 @@ title: Building from Source
 description: How to build the KDAL kernel module, compiler, and CLI tool from source.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 ## Prerequisites
@@ -48,8 +48,9 @@ sudo dnf install cmake kernel-devel qemu-system-aarch64 \
 ./scripts/dev/build.sh --variant release kdalc
 ```
 
-This builds both the library (`libkdalc.a`) and the standalone compiler
-binary (`kdalc`) under `build/release/compiler/`.
+This builds the standalone compiler binary (`kdalc`) under
+`build/release/compiler/`; the target `kdalc_lib` builds the library
+(`libkdalc.a`) there too.
 
 ## Build the CLI Tool
 
@@ -62,9 +63,14 @@ This places `kdality` under `build/release/`.
 ## Build the Kernel Module
 
 ```bash
-# Cross-compile for aarch64
-KDAL_KERNEL_DIR=/path/to/linux-6.6 ./scripts/dev/build.sh --variant debug module
+# kbuild against a configured kernel tree (CMake cache variable KDIR;
+# the default is the running kernel's /lib/modules/<version>/build)
+CMAKE_ARGS="-DKDIR=/path/to/linux" ./scripts/dev/build.sh --variant debug module
 ```
+
+For a cross build, the `kbuild` step needs `ARCH` and `CROSS_COMPILE` in its
+environment as usual; KDAL's CI builds the module against Linux v6.18 for
+arm64 (`kernel module build and KUnit in QEMU`).
 
 ## Build Everything
 
@@ -72,14 +78,14 @@ The project uses **CMake 3.20+**, wrapped by convenience scripts under
 `scripts/dev/`:
 
 ```bash
-./scripts/dev/build.sh --variant release all      # compiler + tool + website + vscode
+./scripts/dev/build.sh --variant release all      # kdalc, libkdalc.a, kdality (+ VS Code extension if npm is found)
 ./scripts/dev/build.sh --variant debug kdalc      # debug compiler build
 ./scripts/dev/build.sh --variant release kdality  # optimized kdality
-./scripts/dev/build.sh --variant release website  # documentation site → build/release/website/
-./scripts/dev/build.sh --variant release vscode   # VS Code extension → build/release/editor/vscode/
-./scripts/dev/build.sh --variant debug module     # kernel module (requires KDAL_KERNEL_DIR)
+./scripts/dev/build.sh --variant release vscode   # VS Code extension (.vsix), needs npm
+./scripts/dev/build.sh --variant debug module     # kernel module via kbuild (KDIR, above)
 ./scripts/dev/build.sh --variant release install  # install SDK (cmake --install)
 ./scripts/dev/build.sh --variant asan clean       # remove asan artifacts
+./scripts/dev/build.sh help                       # list the targets
 ```
 
 ### Build tree roles
@@ -108,7 +114,7 @@ Installed layout:
 ```
 <PREFIX>/
 ├── bin/         kdalc, kdality
-├── include/     kdal/ headers
+├── include/     kdal/ headers, kdalc/ (the compiler's headers)
 ├── lib/         libkdalc.a
 ├── share/kdal/
 │   ├── stdlib/  .kdh standard library
@@ -154,14 +160,26 @@ dmesg | grep kdal
 
 ## CMake Modules
 
-The KDAL SDK includes CMake integration for projects that use CMake:
+The KDAL SDK includes CMake integration for projects that use CMake
+(`cmake/CompileKDC.cmake`):
 
 ```cmake
 find_package(KDAL REQUIRED)
+include(CompileKDC)
 
-kdal_compile(my_driver.kdc OUTPUT_DIR ${CMAKE_BINARY_DIR}/generated)
-kdal_lint(my_driver.kdc STRICT)
-kdal_test_gen(my_driver.kdc OUTPUT_DIR ${CMAKE_BINARY_DIR}/tests)
+add_kdc_driver(my_uart
+    SOURCE      uart_hello.kdc
+    KERNEL_DIR  /lib/modules/6.6.0/build
+    OUTPUT_DIR  ${CMAKE_CURRENT_BINARY_DIR}/kdc_out
+    CROSS       aarch64-linux-gnu-
+    VERBOSE
+)
 ```
 
-CMake modules are installed to `<PREFIX>/lib/cmake/KDAL/`.
+`add_kdc_driver` runs the compiler and leaves the C source and
+`Makefile.kbuild` in `OUTPUT_DIR`; the module build itself fails today
+(open finding O7). `cmake/KDALTesting.cmake` adds `add_kdal_kunit_test`,
+`add_kdal_userspace_test` and `add_kdal_benchmark`. There are no
+`kdal_lint` or `kdal_test_gen` functions: run `kdality lint` and
+`kdality test-gen` directly. CMake modules are installed to
+`<PREFIX>/lib/cmake/KDAL/`.

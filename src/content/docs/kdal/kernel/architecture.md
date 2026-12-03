@@ -77,7 +77,7 @@ Stable API contracts that drivers and backends program against:
 | `chardev.c`  | `/dev/kdal` misc device with per-fd state             |
 | `debugfs.c`  | `/sys/kernel/debug/kdal/` diagnostic files            |
 | `registry.c` | Thread-safe registration of backends/drivers/devices  |
-| `event.c`    | Bounded circular event log (256 entries, mutex)       |
+| `event.c`    | Bounded circular event log (256 entries, mutex); wakes a wait queue nothing waits on yet |
 | `power.c`    | Power state transitions with event emission           |
 | `demand.c`   | The resource demand as JSON (`kdal_demand_format`)    |
 

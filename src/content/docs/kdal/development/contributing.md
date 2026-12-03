@@ -5,13 +5,20 @@ title: Contributing
 description: Guidelines for contributing to the KDAL project.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's own `CONTRIBUTING.md` is the reference; this page follows it. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
-KDAL is a master thesis project with production-grade engineering standards.
+KDAL is one of three components of the HAVEN Master's thesis.
 Contributions must preserve API clarity, QEMU-first reproducibility, and
 Linux kernel coding discipline.
+
+**Where to work.** The kernel module (`src/`, `include/`, `tests/`,
+`scripts/ci/`) and the `kdality` runtime CLI (`tools/`) are maintained. The
+language, the compiler and the editor plugins (`lang/`, `compiler/`,
+`editor/`) are **frozen since 2026-11-01**: still built and checked by CI,
+but they take no new work unless the thesis needs them (KDAL's README,
+Repository Layout).
 
 ## Development Setup
 
@@ -19,7 +26,7 @@ Linux kernel coding discipline.
 # Install build tools
 ./scripts/env/dependencies.sh
 
-# Build everything (compiler + tool)
+# Build everything (compiler, library, tool)
 ./scripts/dev/build.sh --variant debug all
 
 # Prepare the QEMU workspace when you need guest-side validation
@@ -63,7 +70,7 @@ taken by changing `engine.commit` in a pull request of its own.
 - **Kernel code**: Linux kernel coding style (`checkpatch.pl` clean)
   - Tabs for indentation, 80-column soft limit
   - `/* C89 comments */`
-  - `kdal_` prefix for all exported symbols
+  - `kdal_` prefix for global symbols
   - Proper `goto` error unwinding
 - **Userspace code**: C99 with `-Wall -Wextra -pedantic`
 - **Scripts**: Bash with `set -euo pipefail`
@@ -118,23 +125,29 @@ See the [Porting Guide](../../kernel/porting/).
 
 ## Adding a `.kdh` Standard Library Device
 
+The standard library is part of the frozen `lang/`; for reference:
+
 1. Create `lang/stdlib/<device>.kdh`
-2. Define `device`, `register_map`, `signals`, `capabilities`, `power_states`
+2. Define a `device class` with `registers`, `signals`, `capabilities`, `power` and `config` blocks
 3. Follow existing patterns - see `lang/stdlib/uart.kdh` as reference
 4. Create a matching example `.kdc` file in `examples/`
 5. Add a test case in `tests/userspace/` or extend `test.sh`
 
 ## Modifying the Compiler
 
-The compiler lives in `compiler/` and produces `libkdalc.a` + `kdalc`:
+The compiler is frozen (above): a change to it needs the thesis to need it,
+decided first. For reference, it lives in `compiler/` and produces
+`libkdalc.a` + `kdalc`:
 
 ```
 compiler/
-├── lexer.c       # Hand-written tokenizer (80+ token types)
+├── source.c      # Reading the source file
+├── lexer.c       # Hand-written tokenizer (about 100 token types)
 ├── parser.c      # Recursive descent → arena-allocated AST
 ├── sema.c        # Symbol resolution, register validation
 ├── codegen.c     # C code generation + Kbuild emitter
 ├── main.c        # Standalone kdalc entry point
+├── fuzz/         # libFuzzer target for the lexer and parser
 ├── CMakeLists.txt # Builds libkdalc.a and kdalc
 └── include/      # token.h, ast.h, codegen.h
 ```
@@ -155,5 +168,7 @@ Rules:
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under
-GPL-3.0-or-later.
+KDAL's `CONTRIBUTING.md` says contributions are licensed under the GPL
+version 3. The source files' own licence lines do not all agree with that
+yet (see [Upstreaming](../../reference/upstreaming/)); that is an open
+decision for the owner.

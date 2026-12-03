@@ -5,13 +5,16 @@ title: Device Headers (.kdh)
 description: Declaring hardware registers, signals, capabilities, and power states.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. Every example on this page passes `kdality lint --strict` at that commit. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 A `.kdh` file describes a hardware device **declaratively**. It contains no
-executable logic - only structural declarations that the compiler uses to
-generate typed accessors and safety checks.
+executable logic - only structural declarations, which `kdality lint` uses
+to check a driver's register accesses and `kdality dt-gen` turns into a
+Device Tree overlay. The frozen compiler reads the header a driver imports
+but checks `ro`/`wo` only for registers declared in the file it compiles,
+so for a driver the check is `kdality lint`'s (W003, W004).
 
 ## File Structure
 
@@ -34,6 +37,9 @@ device class <Name> {
 ```
 
 ## Example
+
+This one uses the short forms (`register_map`, bare signal names,
+`power_states`), which the parser accepts with default settings:
 
 ```kdal
 // led.kdh - a simple GPIO-controlled LED
@@ -82,19 +88,24 @@ registers {
 - `@ 0xNN` - MMIO offset (optional; platform drivers may ignore it)
 - Access qualifiers:
 
-| Qualifier | Meaning       | Generated C                                                   |
-| --------- | ------------- | ------------------------------------------------------------- |
-| `ro`      | Read-only     | `ioread32(base + offset)` - `kdality lint` warns on a `write` (W003) |
-| `wo`      | Write-only    | `iowrite32(val, base + offset)` - `kdality lint` warns on a `read` (W004) |
-| `rw`      | Read-write    | Both                                                          |
-| `rc`      | Clear-on-read | Read clears the register                                      |
+| Qualifier | Meaning       | Checked                                                  |
+| --------- | ------------- | -------------------------------------------------------- |
+| `ro`      | Read-only     | `kdality lint` warns on a `write` (W003)                 |
+| `wo`      | Write-only    | `kdality lint` warns on a `read` (W004)                  |
+| `rw`      | Read-write    | -                                                        |
+| `rc`      | Clear-on-read | - (accepted; reading is meant to clear the register)     |
+
+The generated C reads and writes through the runtime's `kdal_reg_read` and
+`kdal_reg_write`, which do not exist yet (open finding O7).
 
 - `= value` - reset/default value
 - `bitfield` - nested bit fields with named bits or bit ranges (`4..6`)
 
 ## Signals Block
 
-Signals map to IRQs or GPIO lines. The compiler generates IRQ handler scaffolding:
+Signals map to IRQs or GPIO lines. For an `on signal` handler the compiler
+generates an `irqreturn_t` function; nothing in the generated module
+requests the IRQ yet:
 
 ```kdal
 signals {
@@ -102,7 +113,7 @@ signals {
     tx_empty  : in   edge(rising);
     error     : in   level(high);
     power_ack : in   completion;
-    done      : in   timeout;
+    done      : in   timeout(100);
 }
 ```
 
@@ -120,11 +131,12 @@ signals {
 | `level(high)`   | High level triggered   |
 | `level(low)`    | Low level triggered    |
 | `completion`    | Completion event       |
-| `timeout`       | Timer expiry           |
+| `timeout(ms)`   | Timer expiry           |
 
 ## Capabilities Block
 
-Key-value pairs describing hardware features. These become `#define` constants:
+Key-value pairs, or bare names, describing hardware features. The frozen
+code generator emits nothing for them:
 
 ```kdal
 capabilities {
@@ -166,7 +178,7 @@ Config fields may be overridden in the `.kdc` driver's `config` bind block.
 | Element                      | Purpose                                                           |
 | ---------------------------- | ----------------------------------------------------------------- |
 | `device class`               | Names the device (used in `.kdc` and generated code)              |
-| `class`                      | Maps to `enum kdal_device_class` (uart, i2c, spi, gpio, gpu, npu) |
+| `class`                      | The device class (uart, i2c, spi, gpio, gpu, npu); parsed, not yet used by the code generator |
 | `compatible`                 | Device Tree compatible string for OF matching                     |
 | `registers` / `register_map` | Named registers with offset and access mode                       |
 | `signals`                    | Software/hardware events the driver reacts to                     |

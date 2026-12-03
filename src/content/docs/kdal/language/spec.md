@@ -5,8 +5,8 @@ title: Language Specification
 description: Formal specification of the KDAL DSL - lexical rules, types, and semantics.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. This page condenses KDAL's `lang/spec.md`, which states the language as designed; the notes marked **At `5eff1ff`** say where the frozen compiler does less. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
 **Version:** 0.1 | **Status:** Draft | **Applies to:** kdalc ≥ 0.1, kdality ≥ 0.1
@@ -22,13 +22,21 @@ KDAL defines two file formats that together describe a hardware device and its L
 
 The compiler translates a `.kdc` file (and its imported `.kdh` files) into:
 - a C translation unit (`.c`) containing a `kdal_driver_ops` struct and all handler functions
-- a Kbuild fragment (`Makefile.kbuild`) ready for `make -C $KERNEL_DIR M=$PWD modules`
+- a Kbuild fragment (`Makefile.kbuild`) for `make -C $KERNEL_DIR M=$PWD modules`
+
+**At `5eff1ff`:** that module build fails (open finding O7 in KDAL's
+`docs/open-findings-20261121.md`).
 
 ## 2. Design Goals
 
 1. **Auditable surface** - not Turing-complete. No recursion, no heap, no pointers. Every program terminates.
 2. **Kernel-space first** - all output targets the Linux kernel ABI. No libc, no syscalls.
-3. **Type safety at register level** - access direction verified at compile time (ro/wo/rw/rc).
+3. **Type safety at register level** - access direction verified before the module is built (ro/wo/rw/rc).
+
+**At `5eff1ff`:** `kdalc` checks `ro`/`wo` only for registers declared in
+the file it compiles; for a driver and its imported header the check is
+`kdality lint` (W003, W004). Not every program is shown to terminate: a
+loop bound the compiler cannot show to be constant is a warning.
 4. **Backend agnostic** - same `.kdc` targets MMIO, platform_device, devicetree, virtio, or QEMU.
 5. **Self-describing** - `.kdh` + `.kdc` fully describe device and driver.
 
@@ -50,8 +58,12 @@ remove  on  read  write  signal  timeout  power  emit
 wait  arm  cancel  let  return  log  if  elif  else  in
 true  false  ro  wo  rw  rc  rising  falling  any
 high  low  edge  level  completion  allowed  forbidden
-default  on  off  suspend  use  while  for
+default  on  off  suspend  for
 ```
+
+The type names (`u8` to `u64`, `i8` to `i64`, `bool`, `str`, `buf`,
+`bitfield`) are keywords too. `use` and `while` are not: `use` is reserved
+for a later version (section 12), and there is no `while`.
 
 ### Primitive Types
 
@@ -108,11 +120,11 @@ driver <Name> for DEV.<Device> {
     config  { … }
     probe   { … }
     remove  { … }
-    on read  { … }
-    on write { … }
-    on signal <name> { … }
-    on power <A> -> <B> { … }
-    on timeout <timer> { … }
+    on read(DEV.<REG>) { … }
+    on write(DEV.<REG>, val) { … }
+    on signal(DEV.<signal>) { … }
+    on power(<A> -> <B>) { … }
+    on timeout(DEV.<timer>) { … }
 }
 ```
 
@@ -126,6 +138,10 @@ driver <Name> for DEV.<Device> {
 | `virtio`     | VirtIO transport (QEMU)                     |
 | `soc`        | SoC vendor glue layer                       |
 | `qemu`       | QEMU ring-buffer emulation                  |
+
+**At `5eff1ff`:** the backend declaration and its options are parsed, but
+the code generator emits the same `platform_driver` module whatever the
+backend.
 
 ## 7. Event Handlers
 
@@ -165,6 +181,10 @@ No `while`, no `goto`, no `break`, no `continue`.
 - `bool` is not implicitly promoted to integers
 - `str` values are read-only, only as `log` format arguments
 
+**At `5eff1ff`:** none of these four rules is checked: the semantic
+analysis checks register access (see above), duplicate names, register
+overlap, bitfield ranges, loop bounds and `wait()` in `on write`.
+
 ## 11. Error Messages
 
 ```
@@ -174,6 +194,8 @@ my_device.kdh:7:1: note: DATA declared here
 ```
 
 Severity levels: `error` (abort), `warning` (continue), `note` (context), `hint` (suggestion).
+**At `5eff1ff`:** the compiler has `error`, `warning` and `note`
+(`kdal_error`, `kdal_warn`, `kdal_note`); no `hint`.
 
 ## 12. Reserved Future Keywords
 
