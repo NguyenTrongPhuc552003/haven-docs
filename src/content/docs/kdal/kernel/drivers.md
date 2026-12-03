@@ -2,50 +2,64 @@
 sidebar:
   order: 2
 title: Writing Drivers
-description: End-to-end guide for writing KDAL drivers - from device header to loaded module.
+description: End-to-end guide for writing KDAL drivers - from device header to generated module source.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. The two files below were checked with that `kdality`: `lint --strict` reports nothing, `compile` and `simulate` succeed. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
-This guide walks through writing a complete KDAL driver using the two-file
-model: a **device header** (`.kdh`) that declares hardware resources and a
-**driver implementation** (`.kdc`) that contains event-handler logic.
+This guide walks through writing a KDAL driver using the two-file model: a
+**device header** (`.kdh`) that declares hardware resources and a **driver
+implementation** (`.kdc`) that contains event-handler logic. The language
+and compiler are frozen since 2026-11-01.
+
+:::caution[The module does not build yet]
+`kdality compile` produces C source and a kbuild fragment, but the module
+build fails (open finding O7 in KDAL's `docs/open-findings-20261121.md`:
+`linux/kdal.h` is not found, and the generated register accessors are not
+defined). Steps 5 and 6 below describe the intended path, not one that works
+today.
+:::
 
 ## Workflow Overview
 
 ```
-1. Describe hardware  →  my_device.kdh
-2. Implement logic    →  my_device_driver.kdc
+1. Describe hardware  →  temperature_sensor.kdh
+2. Implement logic    →  temp_sensor_driver.kdc
 3. Lint               →  kdality lint
-4. Compile            →  kdality compile → .c + Makefile.kbuild
-5. Build              →  make -C $KDIR M=$PWD → .ko
-6. Load               →  insmod my_device_driver.ko
+4. Compile            →  kdality compile → TempSensorDriver.c + Makefile.kbuild
+5. Build              →  make -C $KDIR M=$PWD/build modules   (fails today: O7)
+6. Load               →  insmod TempSensorDriver.ko           (after O7)
 ```
+
+`kdality simulate` runs the handlers without a kernel at any point after
+step 2.
 
 ## Step 1 - Device Header
 
-Create a `.kdh` file that models your hardware's registers, signals, and
-capabilities:
+Create `temperature_sensor.kdh`, which models the hardware's registers,
+signals, capabilities, power states and configuration:
 
 ```
-kdal_version: "0.1.0";
+kdal_version: "0.1";
 
 device class TemperatureSensor {
+    compatible "acme,temp-sensor";
+
     registers {
-        CTRL      : u8  @0x00 rw = 0x00;
-        STATUS    : u8  @0x01 ro;
-        TEMP_DATA : u16 @0x02 ro;
-        CONFIG    : bitfield @0x04 rw {
-            resolution : 1..0 = 0x02;
-            mode       : 3..2 = 0x00;
-            enable     : 4;
+        CTRL      : u8  @ 0x00 rw = 0x00;
+        STATUS    : u8  @ 0x01 ro;
+        TEMP_DATA : u16 @ 0x02 ro;
+        CONFIG    : bitfield @ 0x04 rw {
+            resolution : 0..1 = 2;
+            mode       : 2..3 = 0;
+            enable     : 4    = false;
         };
     }
 
     signals {
-        data_ready : in edge(rising);
+        data_ready : in  edge(rising);
         alert      : out level(high);
     }
 
@@ -55,107 +69,128 @@ device class TemperatureSensor {
     }
 
     power {
-        on      : default;
+        on      : allowed;
         off     : allowed;
         suspend : allowed;
+        default : on;
+    }
+
+    config {
+        sample_rate : u32 = 50 in 1..100;
     }
 }
 ```
 
 ### Key points
 
-- Every register must have a **type** and an **access qualifier** (`ro`/`wo`/`rw`/`rc`)
-- MMIO backends require `@offset` annotations
-- Bitfield registers declare named bit ranges
-- Signals define interrupt-like connections with direction and trigger
+- Every register has a **type** (`u8`, `u16`, `u32`, `u64` or `bitfield`), an
+  **offset** (`@ 0x..`) and an **access qualifier** (`ro`, `wo`, `rw`); a
+  reset value (`= ...`) is optional
+- A bitfield's bits are a single bit (`4`) or a range written low to high
+  (`0..1`); a range written high to low (`1..0`) is an error
+- `compatible "vendor,name";` gives the Device Tree compatible string
+  (`kdality lint --strict` reports W010 without it)
+- Signals declare a direction (`in`, `out`) and a trigger (`edge(...)`, `level(...)`)
+- A `config` field declares a type, a default and an allowed range
 
 ## Step 2 - Driver Implementation
 
-Create a `.kdc` file that imports the header and handles events:
+Create `temp_sensor_driver.kdc`, which imports the header under an alias
+and handles events; every name from the header is written through the
+alias (`DEV.CTRL`, `DEV.CONFIG.enable`):
 
 ```
-kdal_version: "0.1.0";
-import "temperature_sensor.kdh";
+kdal_version: "0.1";
 
-backend mmio;
+import "temperature_sensor.kdh" as DEV;
 
-driver TempSensorDriver for TemperatureSensor {
+backend mmio {
+    base_addr: 0x10000000;
+}
+
+driver TempSensorDriver for DEV.TemperatureSensor {
+
     config {
         sample_rate = 50;
     }
 
     probe {
-        // Enable the sensor
-        write(CONFIG.enable, 1);
-        write(CONFIG.resolution, 0x03);
-        write(CTRL, 0x01);
-        log("temperature sensor initialised");
+        write(DEV.CONFIG.enable, true);
+        write(DEV.CONFIG.resolution, 3);
+        write(DEV.CTRL, 0x01);
+        log("TempSensor: probed\n");
     }
 
     remove {
-        write(CTRL, 0x00);
-        log("temperature sensor removed");
+        write(DEV.CTRL, 0x00);
+        log("TempSensor: removed\n");
     }
 
-    on read(TEMP_DATA) {
-        let raw = read(TEMP_DATA);
-        return raw;
+    on read(DEV.TEMP_DATA) {
+        wait(DEV.data_ready, 100);
     }
 
-    on signal(data_ready) {
-        let temp = read(TEMP_DATA);
-        emit(alert, temp);
-        log("temperature reading: %d", temp);
+    on signal(DEV.data_ready) {
+        let status = read(DEV.STATUS);
+        if (status == 0) {
+            log("TempSensor: no data\n");
+        } else {
+            let temp = read(DEV.TEMP_DATA);
+            log("TempSensor: reading %d\n", temp);
+            emit(DEV.alert, temp);
+        }
     }
 
-    on power(suspend) {
-        write(CTRL, 0x00);
-        log("entering suspend");
+    on power(on -> suspend) {
+        write(DEV.CTRL, 0x00);
+        log("TempSensor: suspended\n");
     }
 
-    on power(on) {
-        write(CTRL, 0x01);
-        log("resuming from suspend");
+    on power(suspend -> on) {
+        write(DEV.CTRL, 0x01);
+        log("TempSensor: resumed\n");
     }
 }
 ```
 
 ### Event handler reference
 
-| Handler                   | Trigger                        |
-| ------------------------- | ------------------------------ |
-| `probe {}`                | Module insertion / device bind |
-| `remove {}`               | Module removal / device unbind |
-| `on read(reg) {}`         | Userspace read request         |
-| `on write(reg, value) {}` | Userspace write request        |
-| `on signal(name) {}`      | Hardware interrupt             |
-| `on power(transition) {}` | Power state change             |
-| `on timeout(name) {}`     | Timer expiration               |
+| Handler                     | Trigger                        |
+| --------------------------- | ------------------------------ |
+| `probe {}`                  | Device bind                    |
+| `remove {}`                 | Device unbind                  |
+| `on read(reg) {}`           | Userspace read request         |
+| `on write(reg, value) {}`   | Userspace write request        |
+| `on signal(name) {}`        | Hardware interrupt             |
+| `on power(from -> to) {}`   | Power state transition         |
+| `on timeout(name) {}`       | An armed timer expires         |
 
 ### Built-in operations
 
-| Operation               | Description                     |
-| ----------------------- | ------------------------------- |
-| `read(reg)`             | Read a register (returns value) |
-| `write(reg, value)`     | Write a value to a register     |
-| `emit(signal, data)`    | Emit a signal/event             |
-| `wait(signal, timeout)` | Wait for a signal               |
-| `arm(timer, duration)`  | Start a timer                   |
-| `cancel(timer)`         | Cancel a timer                  |
-| `log(fmt, ...)`         | Kernel log message              |
-| `return [value]`        | Return from handler             |
+| Operation               | Description                      |
+| ----------------------- | -------------------------------- |
+| `read(reg)`             | Read a register or bitfield      |
+| `write(reg, value)`     | Write a register or bitfield     |
+| `emit(signal [, val])`  | Raise an output signal           |
+| `wait(signal, ms)`      | Wait for a signal, with a timeout |
+| `arm(name, ms)`         | Start a timer                    |
+| `cancel(name)`          | Cancel a timer                   |
+| `log(fmt, ...)`         | Kernel debug message (`dev_dbg`) |
+| `let name = expr;`      | A local binding in the handler   |
 
 ## Step 3 - Lint
 
-Run static analysis before compiling:
-
 ```bash
-kdality lint temperature_sensor.kdh
-kdality lint temp_sensor_driver.kdc
+kdality lint temperature_sensor.kdh --strict
 kdality lint temp_sensor_driver.kdc --strict
 ```
 
-Fix any warnings (W001–W010) and errors (E001) before proceeding.
+The codes are listed on the [kdality](../../toolchain/kdality/#lint-rules)
+page. Two limits of the frozen tool: `lint` on a `.kdh` prints the
+compiler's errors (for example a bitfield range written high to low) but
+still reports "OK (0 warnings)" and exits 0; and `compile` also exits 0 when
+an imported header does not parse. Read the messages, not only the exit
+status.
 
 ## Step 4 - Compile
 
@@ -164,13 +199,13 @@ kdality compile -o build/ temp_sensor_driver.kdc
 ```
 
 This produces:
-- `build/TempSensorDriver.c` - self-contained kernel module
-- `build/Makefile.kbuild` - kbuild integration
 
-## Step 5 - Build the Kernel Module
+- `build/TempSensorDriver.c` - the module source
+- `build/Makefile.kbuild` - the kbuild fragment
+
+## Step 5 - Build the Kernel Module (fails today: O7)
 
 ```bash
-# Native build
 make -C /lib/modules/$(uname -r)/build M=$(pwd)/build modules
 
 # Cross-compile for aarch64
@@ -178,97 +213,102 @@ make -C $KDIR M=$(pwd)/build \
      ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
 ```
 
-## Step 6 - Load and Verify
+## Step 6 - Load and Verify (after O7)
 
 ```bash
 sudo insmod build/TempSensorDriver.ko
-dmesg | tail -5
-# [kdal] temperature sensor initialised
-
-# Interact via kdality
 kdality list
 kdality info TempSensorDriver
-kdality read TempSensorDriver 2
-
-# Unload
 sudo rmmod TempSensorDriver
 ```
 
 ## Common Patterns
 
+These fragments go inside a `driver` block that imports the header above as
+`DEV`; together they pass `kdality lint` and `compile`.
+
 ### Register access with bitfields
 
 ```
-// Read a bitfield
-let res = read(CONFIG.resolution);
-
-// Modify a bitfield
-write(CONFIG.mode, 0x01);
+let res = read(DEV.CONFIG.resolution);
+write(DEV.CONFIG.mode, 1);
 ```
 
 ### Conditional logic
 
 ```
-on read(TEMP_DATA) {
-    let status = read(STATUS);
-    if (status & 0x01) {
-        return read(TEMP_DATA);
+on read(DEV.TEMP_DATA) {
+    let status = read(DEV.STATUS);
+    if (status == 1) {
+        log("ready\n");
+    } elif (status == 2) {
+        log("busy\n");
     } else {
-        log("sensor not ready");
-        return 0;
+        log("sensor not ready\n");
     }
 }
 ```
+
+Only structured control flow exists: no `while`, `goto`, `break` or
+`continue`.
 
 ### Bounded loops
 
 ```
 probe {
     for i in 0..8 {
-        write(CTRL, i);
+        write(DEV.CTRL, i);
     }
 }
 ```
 
-The loop bound must be a compile-time constant - KDAL guarantees termination.
+A `for` range is meant to be a compile-time constant, so a handler always
+terminates; the compiler warns, without stopping, when it cannot tell.
 
-### Timer patterns
+### Timers
 
 ```
-on signal(data_ready) {
-    arm(timeout_timer, 1000);
+probe {
+    arm(DEV.data_ready, 1000);
 }
 
-on timeout(timeout_timer) {
-    log("no response within 1 second");
-    cancel(timeout_timer);
+remove {
+    cancel(DEV.data_ready);
+}
+
+on timeout(DEV.data_ready) {
+    log("no response within 1 second\n");
 }
 ```
 
 ## Generated Code
 
-The compiler translates KDAL constructs into idiomatic kernel C. Here is a
-simplified example of what `probe` generates:
+The `probe` that `kdality compile` generates for the driver above, as is:
 
 ```c
 static int TempSensorDriver_probe(struct platform_device *pdev)
 {
-    struct TempSensorDriver_ctx *ctx;
-    ctx = devm_kzalloc(&pdev->dev, sizeof(*ctx), GFP_KERNEL);
-    if (!ctx)
-        return -ENOMEM;
+	struct TempSensorDriver_ctx *ctx;
+	struct resource *res;
 
-    ctx->base = devm_platform_ioremap_resource(pdev, 0);
-    if (IS_ERR(ctx->base))
-        return PTR_ERR(ctx->base);
+	ctx = devm_kzalloc(&pdev->dev, sizeof(*ctx), GFP_KERNEL);
+	if (!ctx) return -ENOMEM;
 
-    /* write(CONFIG.enable, 1) */
-    iowrite8(ioread8(ctx->base + 0x04) | BIT(4), ctx->base + 0x04);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	ctx->base = devm_ioremap_resource(&pdev->dev, res);
+	if (IS_ERR(ctx->base)) return PTR_ERR(ctx->base);
 
-    /* write(CTRL, 0x01) */
-    iowrite8(0x01, ctx->base + 0x00);
+	ctx->kdal.dev = &pdev->dev;
+	ctx->kdal.ops = &TempSensorDriver_ops;
+	platform_set_drvdata(pdev, ctx);
 
-    dev_info(&pdev->dev, "temperature sensor initialised\n");
-    return 0;
+	kdal_reg_write(&ctx->kdal, ctx->regs.CONFIG.enable, 1);
+	kdal_reg_write(&ctx->kdal, ctx->regs.CONFIG.resolution, 3);
+	kdal_reg_write(&ctx->kdal, ctx->regs.CTRL, 1);
+	dev_dbg(ctx->kdal.dev, "TempSensor: probed\n");
+	return kdal_driver_register(&ctx->kdal);
 }
 ```
+
+`kdal_reg_write` and the `regs` member it reads are among what O7 found
+undefined.

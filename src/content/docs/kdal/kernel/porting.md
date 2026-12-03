@@ -5,13 +5,14 @@ title: Porting Guide
 description: How to port KDAL to a new hardware platform by writing a backend adapter.
 ---
 
-:::caution[Moved from the KDAL website]
-Moved from the former KDAL website (kdal/website) on 2026-11-15; not yet reviewed against the current code. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
+:::note[Reviewed]
+Moved from the former KDAL website on 2026-11-15; reviewed against KDAL at `5eff1ff` on 2026-12-03. KDAL's [README](../../records/readme/) and [changelog](../../records/changelog/) are copied from the repository at every build and are current.
 :::
 
-Porting KDAL to a new platform involves implementing a **backend adapter**.
-The driver layer and userspace interface remain unchanged - this is the core
-value proposition of the abstraction.
+Porting KDAL to a new platform means implementing a **backend adapter**;
+the driver layer and the userspace interface are meant to stay unchanged.
+KDAL runs on QEMU only so far: no port to real hardware has been done, so
+this page describes the intended path.
 
 ## Step-by-Step
 
@@ -47,9 +48,17 @@ static ssize_t myplatform_read(struct kdal_device *device,
                                char *buf, size_t count)
 {
     void __iomem *base = device->priv;
-    return kdal_mmio_read_bulk(base, buf, count);
+    size_t i;
+
+    for (i = 0; i < count; i++)
+        buf[i] = kdal_mmio_read8(base, 0x00);   /* a data register */
+    return i;
 }
 ```
+
+The MMIO helpers (`kdal_mmio_read8/16/32`, `kdal_mmio_write8/16/32`) are
+declared in `include/kdal/core/internal.h` and defined in
+`src/backends/qemu/mmio.c`; there is no bulk helper.
 
 ### 3. Device Enumeration
 
@@ -59,15 +68,20 @@ create `kdal_device` instances:
 ```c
 static int myplatform_enumerate(struct kdal_backend *backend)
 {
-    /* Parse DT nodes matching "kdal,device" compatible */
-    kdal_devicetree_scan();
+    /* create and register this platform's kdal_device instances */
     return 0;
 }
 ```
 
+Device Tree nodes with `compatible = "kdal,device"` are already scanned by
+the core (`kdal_devicetree_scan()`, `src/backends/generic/devicetree.c`,
+called from `kdal_core_init`), so a DT-described platform may need no
+enumeration of its own.
+
 ### 4. Register the Backend
 
-Add init/exit functions and wire them into `src/core/kdal.c`:
+Add init/exit functions and call them from `kdal_core_init()` and
+`kdal_core_exit()` in `src/core/kdal.c`, next to the backends already there:
 
 ```c
 int  kdal_myplatform_backend_init(void);
@@ -76,7 +90,10 @@ void kdal_myplatform_backend_exit(void);
 
 ### 5. Add to Build
 
-Add the new `.o` files to the `kdal-y` list in `Makefile`.
+Add the new `.o` files to the `kdal-y` list in `Makefile` (the QEMU backend
+and the example drivers are in `kdal-$(CONFIG_KDAL_QEMU_BACKEND)` and
+`kdal-$(CONFIG_KDAL_EXAMPLE_DRIVERS)`, both `y` by default); CMake's
+`module` target runs the same kbuild `Makefile`.
 
 ### 6. Test
 
@@ -104,20 +121,16 @@ Add the new `.o` files to the `kdal-y` list in `Makefile`.
 The QEMU backend (`src/backends/qemu/qemubackend.c`) serves as the reference
 implementation. It uses a software ring buffer to emulate hardware I/O:
 
-1. **`init()`** - log initialisation
-2. **`enumerate()`** - devices created by drivers in first milestone
-3. **`read()`/`write()`** - route through `qemu_dev_ring`
-4. **`exit()`** - cleanup
+1. **`init()`** - logs and returns 0
+2. **`enumerate()`** - logs and returns 0: the example drivers create their own devices
+3. **`read()`/`write()`** - go through the device's `qemu_dev_ring` (in `priv`) under its spinlock
+4. **`exit()`** - logs
 
-## Future: Radxa Orion O6
+## Planned: CIX P1
 
-The target hardware platform uses the CIX P1 SoC with:
-
-| Component   | Detail                              |
-| ----------- | ----------------------------------- |
-| GPU         | Arm Immortalis G720                 |
-| NPU         | 30 TOPS neural processing unit      |
-| Peripherals | UART, I2C, SPI, GPIO (standard ARM) |
-
-The porting path will use the generic backend with Device Tree enumeration
-and MMIO register access through the kernel's `platform_driver` framework.
+The thesis board is the Orange Pi 6 Plus (CIX P1 SoC), planned for the end
+of 2026; the Radxa Orion O6 / O6N and Orange Pi 6 are reference variants of
+the same SoC (KDAL's README, Target Platforms). The intended path is the
+generic backend: Device Tree enumeration and MMIO register access through
+the kernel's `platform_driver` framework. KDAL does not yet run inside a
+HAVEN partition: that needs a Linux guest under HAVEN on the board.
