@@ -64,6 +64,24 @@ HAVEN's partition A on every HAVEN pull request that changes code (2 and 3
 vCPUs); the demand check and read-back run in HAVEN's evaluation campaign
 (`tools/campaign/`).
 
+## Versions and release names
+
+Each repository keeps its version in a `VERSION` file; releases follow
+it, and the bundles built from `main` carry a date instead.
+
+| Name | Repository | What it is |
+| - | - | - |
+| `vX.Y.Z` | HAVEN, KDAL, ELMOS | a release of that repository's own version (`VERSION`) |
+| `try-YYYYMMDD.N` | HAVEN | a try bundle built from `main` (pre-release); its banner prints the `VERSION` and the commit |
+| `board-YYYYMMDD.N`, `r1-demo-YYYYMMDD.N` | HAVEN | the board kit and the R1 demo bundle, built from `main`; private |
+| `demo-linux-vX.Y-N` | ELMOS | the Linux demo built by ELMOS (pre-release) |
+| `linux-X.Y-N` | ELMOS | the SDK (kernel, tools) as a private package; HAVEN and KDAL pin it by digest |
+
+`N` counts builds of the same day or kernel series. Two names differ for
+history only: the ELMOS demo writes `v` before the kernel version and the
+SDK does not; neither is renamed, because published names are pinned
+elsewhere.
+
 ## Status
 
 These are research projects. Things marked experimental can change;
