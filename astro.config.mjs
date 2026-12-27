@@ -70,7 +70,7 @@ export default defineConfig({
               "haven/porting",
               { label: "Diagrams", collapsed: true, items: [{ autogenerate: { directory: "haven/diagrams" } }] },
               { label: "From the repository", collapsed: true, items: [{ autogenerate: { directory: "haven/records" } }] },
-              { label: "Background (May to June 2026)", collapsed: true, items: [{ autogenerate: { directory: "haven/background" } }] },
+              "haven/retired-background",
             ],
           },
           {
